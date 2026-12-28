@@ -30,6 +30,51 @@ const assert = require("node:assert/strict");
       await page.evaluate(() => document.documentElement.scrollWidth),
       390,
     );
+    if (!process.argv.includes("--live")) {
+      const { analyze } = require("./dist/engine");
+      const { render } = require("./dist/render");
+      const web = "apps/store/features/navigation/index.ts";
+      const mobile = "apps/mobile/features/navigation/index.ts";
+      const routes = "src/routes.ts";
+      const shared = "packages/shared/one.ts";
+      const base = new Map([
+        [web, "export const url = '/store'"],
+        [mobile, "export const url = '/mobile'"],
+        [routes, `import '../${web}'; import '../${mobile}'`],
+        [shared, "export const shared = 1"],
+      ]);
+      const head = new Map(base);
+      head.set(web, "export const url = '/new-store'");
+      head.set(mobile, "export const url = '/new-mobile'");
+      const report = {
+        base: "fixture-base",
+        head: "fixture-head",
+        ...analyze(base, head),
+      };
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await page.goto("about:blank");
+      await page.setContent(render(report));
+      const webLabel = page.locator(`.react-flow__node [title="${web}"]`);
+      const mobileLabel = page.locator(`.react-flow__node [title="${mobile}"]`);
+      await webLabel.waitFor({ timeout: 3000 });
+      assert.match(
+        await webLabel.textContent(),
+        /store\/features\/navigation\/index\.ts$/,
+      );
+      assert.match(
+        await mobileLabel.textContent(),
+        /mobile\/features\/navigation\/index\.ts$/,
+      );
+      assert.ok(
+        await webLabel.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        "the distinguishing path is visible in the graph",
+      );
+      await mobileLabel.click();
+      assert.equal(await page.locator("h3").textContent(), mobile);
+      await page.getByRole("button", { name: "Architecture" }).click();
+      const sharedLabel = page.locator(`.react-flow__node [title="${shared}"]`);
+      assert.equal(await sharedLabel.textContent(), "TSone.ts");
+    }
     assert.deepEqual(errors, []);
     console.log("Browser checks passed");
   } finally {

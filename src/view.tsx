@@ -15,7 +15,38 @@ const r: Report = JSON.parse(document.getElementById("data")!.textContent!);
 const roots = r.changed.map((c) => c.file);
 const paths = new Map(r.impacts.map((i) => [i.file, i]));
 const impacted = [...roots, ...paths.keys()];
-const short = (f: string) => f.split("/").pop();
+const nodeWidth = 156;
+const nodeHeight = 48;
+const nodeFontSize = 12;
+const labelMetrics = document.createElement("canvas").getContext("2d");
+if (labelMetrics)
+  labelMetrics.font = `600 ${nodeFontSize}px ${getComputedStyle(document.body).fontFamily}`;
+
+function graphLabels(files: string[]) {
+  const suffixCounts = new Map<string, number>();
+  const suffixesByFile = new Map<string, string[]>();
+  for (const file of files) {
+    const parts = file.split("/");
+    const suffixes = parts.map((_, i) => parts.slice(i).join("/")).reverse();
+    suffixesByFile.set(file, suffixes);
+    for (const suffix of suffixes)
+      suffixCounts.set(suffix, (suffixCounts.get(suffix) ?? 0) + 1);
+  }
+  return new Map(
+    [...suffixesByFile].map(([file, suffixes]) => {
+      const label =
+        suffixes.find((suffix) => suffixCounts.get(suffix) === 1) ?? file;
+      const width =
+        label === suffixes[0] || !labelMetrics
+          ? nodeWidth
+          : Math.max(
+              nodeWidth,
+              Math.ceil(labelMetrics.measureText(label).width) + 48,
+            );
+      return [file, { label, width }];
+    }),
+  );
+}
 const colors = {
   Changed: "#ab5323",
   Dependent: "#365bcc",
@@ -69,7 +100,10 @@ function App() {
     .setGraph({ rankdir: "LR", nodesep: 24, ranksep: 55 })
     .setDefaultEdgeLabel(() => ({}));
   const id = (f: string) => "f" + visible.indexOf(f);
-  visible.forEach((f) => graph.setNode(id(f), { width: 156, height: 48 }));
+  const labels = graphLabels(visible);
+  visible.forEach((f) =>
+    graph.setNode(id(f), { width: labels.get(f)!.width, height: nodeHeight }),
+  );
   const edges = new Map<string, any>();
   for (const e of links) {
     if (!visible.includes(e.to) || !visible.includes(e.from)) continue;
@@ -93,9 +127,10 @@ function App() {
   const nodes = visible.map((f) => {
     const { x, y } = graph.node(id(f)),
       tone = colors[kind(f)];
+    const { label, width } = labels.get(f)!;
     return {
       id: id(f),
-      position: { x: x - 78, y: y - 24 },
+      position: { x: x - width / 2, y: y - nodeHeight / 2 },
       sourcePosition: Position.Right,
       targetPosition: Position.Left,
       data: {
@@ -105,13 +140,14 @@ function App() {
             <strong style={{ color: tone }}>
               {/\.tsx?$/.test(f) ? "TS" : "◆"}
             </strong>
-            {short(f)}
+            {label}
           </span>
         ),
       },
       style: {
-        width: 156,
-        height: 48,
+        width,
+        height: nodeHeight,
+        fontSize: nodeFontSize,
         borderColor: tone,
         background: tone + "0b",
         boxShadow: selected === f ? "0 0 0 3px " + tone + "38" : "none",
