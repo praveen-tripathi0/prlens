@@ -109,6 +109,66 @@ function index(tree: Tree) {
   return { reverse, unresolved, configNotes };
 }
 
+// Kosaraju's two passes find strongly connected components without recursion
+// (long import chains should not exhaust the JavaScript call stack).
+function circularImports(graph: Edge[]): string[][] {
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
+  for (const { from, to } of graph) {
+    if (!outgoing.has(from)) outgoing.set(from, []);
+    if (!outgoing.has(to)) outgoing.set(to, []);
+    if (!incoming.has(from)) incoming.set(from, []);
+    if (!incoming.has(to)) incoming.set(to, []);
+    outgoing.get(from)!.push(to);
+    incoming.get(to)!.push(from);
+  }
+
+  const seen = new Set<string>();
+  const finished: string[] = [];
+  for (const root of outgoing.keys()) {
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const stack = [{ file: root, next: 0 }];
+    while (stack.length) {
+      const visit = stack[stack.length - 1];
+      const edges = outgoing.get(visit.file)!;
+      if (visit.next === edges.length) {
+        finished.push(visit.file);
+        stack.pop();
+      } else {
+        const file = edges[visit.next++];
+        if (!seen.has(file)) {
+          seen.add(file);
+          stack.push({ file, next: 0 });
+        }
+      }
+    }
+  }
+
+  seen.clear();
+  const cycles: string[][] = [];
+  for (const root of finished.reverse()) {
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const component: string[] = [];
+    const stack = [root];
+    while (stack.length) {
+      const file = stack.pop()!;
+      component.push(file);
+      for (const caller of incoming.get(file)!) {
+        if (!seen.has(caller)) {
+          seen.add(caller);
+          stack.push(caller);
+        }
+      }
+    }
+    if (component.length > 1 || outgoing.get(root)!.includes(root))
+      cycles.push(component.sort());
+  }
+  // Components are disjoint, so their first sorted members are unique.
+  return cycles.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
 export function analyze(base: Tree, head: Tree) {
   const changed = [...new Set([...base.keys(), ...head.keys()])]
     .sort()
@@ -187,6 +247,7 @@ export function analyze(base: Tree, head: Tree) {
     reasons,
     warnings,
     graph,
+    cycles: circularImports(graph),
     files: [
       ...new Set(
         [...head.keys()]

@@ -65,6 +65,8 @@ PRLens compares the merge base with the committed head. It ignores working tree 
 
 Arrows point from an imported file to its callers. Each step identifies the importing file, one-based source line, module specifier and resolved target. Impact selects one shortest path per dependent, preferring head evidence. Base-only paths can reveal removed dependencies. Renames appear as deletion and addition. Changed files are excluded from dependent counts. Existing changed or affected tests are suggested by filename or directory convention. The analyzer never runs them.
 
+The `cycles` array in `impact.json` groups mutually reachable files in the head import graph. Each group is sorted, and singleton groups appear only for self-imports. One-way callers, acyclic files and cycles removed from the head revision are excluded. The field uses the same static import edges; it does not change impact counts or indicate runtime execution order.
+
 Review flags use sensitive filename keywords, deletions, unresolved relative imports or ten or more affected files including tests. These are heuristics. Static dependencies cannot prove a bug or establish test coverage.
 
 ## Development
@@ -79,6 +81,3 @@ Static JS and TS imports, re-exports, literal dynamic imports and require calls.
 
 MIT license.
 Tracked relative assets are included as graph endpoints. For missing relative imports under an explicit TypeScript outDir, PRLens infers source paths from rootDir when both are configured. This mapping assumes a standard compiler layout.
-
-
-

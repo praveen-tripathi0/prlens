@@ -50,6 +50,8 @@ test("committed deletion still reaches tests", (t) => {
     );
   fs.writeFileSync(cwd + "/a.ts", "export {}");
   fs.writeFileSync(cwd + "/a.test.ts", "import './a'");
+  fs.writeFileSync(cwd + "/b.ts", "import './c'");
+  fs.writeFileSync(cwd + "/c.ts", "import './b'");
   git("add", ".");
   commit();
   git("rm", "a.ts");
@@ -59,6 +61,7 @@ test("committed deletion still reaches tests", (t) => {
   });
   const r = JSON.parse(fs.readFileSync(cwd + "/report/impact.json"));
   assert.equal(r.changed[0].status, "deleted");
+  assert.deepEqual(r.cycles, [["b.ts", "c.ts"]]);
   assert.equal(r.impacts[0].snapshot, "base");
   assert.equal(r.warnings.length, 1);
   assert.ok(fs.existsSync(cwd + "/report/index.html"));
@@ -138,4 +141,57 @@ test("explicit JS imports prefer the tracked runtime file over a declaration sib
     ["test.js"],
   );
   assert.equal(r.graph.find((e) => e.from === "types.ts").to, "index.d.ts");
+});
+
+test("reports a two-file cycle without including its downstream callers", () => {
+  const base = new Map([
+    ["a.ts", "export {}"],
+    ["b.ts", "import './a'"],
+    ["caller.ts", "import './b'"],
+    ["caller.test.ts", "import './caller'"],
+  ]);
+  const head = new Map(base).set("a.ts", "import './b'");
+  const r = analyze(base, head);
+  assert.deepEqual(r.cycles, [["a.ts", "b.ts"]]);
+  assert.deepEqual(r.tests, ["caller.test.ts"]);
+  assert.deepEqual(
+    r.impacts.map((i) => i.file),
+    ["b.ts", "caller.ts", "caller.test.ts"],
+  );
+  assert.deepEqual(
+    r.impacts[2].path.map((e) => e.from),
+    ["b.ts", "caller.ts", "caller.test.ts"],
+  );
+});
+
+test("overlapping loops form one sorted component; disconnected cycles stay separate", () => {
+  const entries = [
+    ["z.ts", "import './y'"],
+    ["c.ts", "import './b'"],
+    ["b.ts", "import './a'; import './c'; import './c'"],
+    ["y.ts", "import './z'"],
+    ["a.ts", "import './b'"],
+  ];
+  const head = new Map(entries);
+  assert.deepEqual(analyze(head, head).cycles, [
+    ["a.ts", "b.ts", "c.ts"],
+    ["y.ts", "z.ts"],
+  ]);
+  const reordered = new Map(entries.reverse());
+  assert.deepEqual(
+    analyze(reordered, reordered).cycles,
+    analyze(head, head).cycles,
+  );
+});
+
+test("self imports form singleton cycles; isolated and acyclic files do not", () => {
+  const head = new Map([
+    ["self.ts", "import './self'"],
+    ["isolated.ts", ""],
+    ["a.ts", "import './b'"],
+    ["b.ts", ""],
+  ]);
+  assert.deepEqual(analyze(head, head).cycles, [["self.ts"]]);
+  const acyclic = new Map(head).set("self.ts", "");
+  assert.deepEqual(analyze(head, acyclic).cycles, []);
 });
