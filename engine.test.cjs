@@ -139,3 +139,82 @@ test("explicit JS imports prefer the tracked runtime file over a declaration sib
   );
   assert.equal(r.graph.find((e) => e.from === "types.ts").to, "index.d.ts");
 });
+
+function shop() {
+  return new Map([
+    ["package.json", '{"workspaces":["packages/*"]}'],
+    [
+      "packages/auth/package.json",
+      '{"name":"@shop/auth","types":"src/index.ts"}',
+    ],
+    ["packages/auth/src/index.ts", "export const active = true"],
+    ["packages/checkout/package.json", '{"name":"@shop/checkout"}'],
+    [
+      "packages/checkout/src/cart.ts",
+      "// cart\nimport { active } from '@shop/auth'",
+    ],
+    ["packages/checkout/src/cart.test.ts", "import './cart'"],
+  ]);
+}
+
+test("a workspace entry reaches its caller and test without node_modules", () => {
+  const base = shop();
+  const entry = "packages/auth/src/index.ts";
+  const cart = "packages/checkout/src/cart.ts";
+  const spec = "packages/checkout/src/cart.test.ts";
+  const r = analyze(
+    base,
+    new Map(base).set(entry, "export const active = false"),
+  );
+  assert.deepEqual(r.tests, [spec]);
+  const affected = r.impacts.find((i) => i.file === spec);
+  assert.equal(affected.snapshot, "head");
+  assert.deepEqual(affected.path, [
+    { from: cart, to: entry, line: 2, specifier: "@shop/auth" },
+    { from: spec, to: cart, line: 1, specifier: "./cart" },
+  ]);
+
+  const removed = new Map(base);
+  removed.delete(entry);
+  const deletion = analyze(base, removed);
+  assert.equal(deletion.impacts.find((i) => i.file === spec).snapshot, "base");
+  assert.equal(
+    deletion.graph.some((e) => e.specifier === "@shop/auth"),
+    false,
+  );
+});
+
+test("TypeScript paths take precedence over workspace package names", () => {
+  const tree = shop()
+    .set(
+      "tsconfig.json",
+      '{"compilerOptions":{"paths":{"@shop/auth":["./mock.ts"]}}}',
+    )
+    .set("mock.ts", "");
+  const r = analyze(tree, tree);
+  assert.equal(r.graph.find((e) => e.specifier === "@shop/auth").to, "mock.ts");
+});
+
+test("ambiguous workspace names and untracked entry points add no edge", () => {
+  const duplicate = shop()
+    .set("packages/other/src/index.ts", "")
+    .set(
+      "packages/other/package.json",
+      '{"name":"@shop/auth","types":"src/index.ts"}',
+    );
+  const missing = shop().set(
+    "packages/auth/package.json",
+    '{"name":"@shop/auth","types":"missing.ts"}',
+  );
+  const outside = shop().set(
+    "packages/auth/package.json",
+    '{"name":"@shop/auth","types":"../checkout/src/cart.ts"}',
+  );
+  for (const tree of [duplicate, missing, outside]) {
+    const r = analyze(tree, tree);
+    assert.deepEqual(
+      r.graph.map((e) => e.specifier),
+      ["./cart"],
+    );
+  }
+});

@@ -6,6 +6,50 @@ type Edge = { from: string; to: string; line: number; specifier: string };
 const isTest = (s: string) =>
   /(^|\/)(__tests__|tests?)\/|(^|[/.])(test|spec)\.[cm]?[jt]sx?$/i.test(s);
 
+function workspaceEntries(files: Tree) {
+  const entries = new Map<string, string | undefined>();
+  function manifest(file: string) {
+    const text = files.get(file);
+    if (!text) return;
+    const { config, error } = ts.parseConfigFileTextToJson(file, text);
+    if (!error) return config;
+  }
+
+  const patterns = manifest("/repo/package.json")?.workspaces;
+  if (
+    !Array.isArray(patterns) ||
+    !patterns.length ||
+    !patterns.every((s) => typeof s === "string" && /^([\w.-]+\/)+\*$/.test(s))
+  )
+    return entries;
+
+  const roots = new Set(patterns.map((s) => p.join("/repo", p.dirname(s))));
+  for (const file of files.keys()) {
+    if (!file.endsWith("/package.json")) continue;
+    const dir = p.dirname(file);
+    if (!roots.has(p.dirname(dir))) continue;
+    const { name, types } = manifest(file) ?? {};
+    if (typeof name !== "string" || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name))
+      continue;
+
+    // Reserve the name even when its entry is missing. A second match is ambiguous.
+    const entry =
+      typeof types === "string" && !p.isAbsolute(types)
+        ? p.join(dir, types)
+        : "";
+    entries.set(
+      name,
+      !entries.has(name) &&
+        entry.startsWith(dir + "/") &&
+        /\.[cm]?tsx?$/i.test(entry) &&
+        files.has(entry)
+        ? entry
+        : undefined,
+    );
+  }
+  return entries;
+}
+
 function index(tree: Tree) {
   const files = new Map(
     [...tree].map(([name, value]) => ["/repo/" + name, value]),
@@ -42,6 +86,7 @@ function index(tree: Tree) {
       );
     Object.assign(options, result.options);
   }
+  const workspaces = workspaceEntries(files);
   const reverse = new Map<string, Edge[]>();
   const unresolved: string[] = [];
   for (const [file, body] of files) {
@@ -92,6 +137,7 @@ function index(tree: Tree) {
               .resolvedModule?.resolvedFileName;
           }
         }
+        target ??= workspaces.get(specifier);
         const line =
           source.getLineAndCharacterOfPosition(arg.getStart(source)).line + 1;
         const from = p.relative("/repo", file);
