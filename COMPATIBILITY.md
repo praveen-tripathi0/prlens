@@ -27,3 +27,11 @@ Each comparison uses eight first-parent steps. Click a project to see the exact 
 | [vitest-dev/vitest](https://github.com/vitest-dev/vitest/compare/1ba285067d2efa8e383ef721a2e120013067eb7f...6dcac14e55bd7143081a03f0d3fedf1c67d515e3) | 28 | 243 | 37 | 48 |
 
 On this same date-fns range, recognizing standalone test.ts files raised the number of suggestions from 1 to 37. The p-limit fixture showed why explicit JS runtime imports should resolve to the tracked JS file when a declaration sibling exists.
+
+## Workspace imports
+
+The two-package fixture in `engine.test.cjs` has no tsconfig or installed dependencies. With `"workspaces": ["packages/*"]` at the root, changing `packages/auth/src/index.ts` reaches `packages/checkout/src/cart.ts` through `@shop/auth` on line 2, then `cart.test.ts` through `./cart` on line 1. Removing the entry still reaches the test through the base snapshot.
+
+TypeScript resolution takes priority. For an unresolved package name, PRLens checks the workspace manifests in that snapshot for a unique name and a relative `types` path to a tracked TypeScript file inside the package. Duplicate names and missing files are skipped.
+
+This fallback supports root workspace arrays of directory patterns ending in a single `/*`. It skips other layouts, including object-form workspaces, recursive globs, exclusions and pnpm workspace YAML. It does not interpret package subpaths, export maps or generated files.
